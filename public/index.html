@@ -1,0 +1,598 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>Tomato · AI Gateway</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #f6f7f9;
+      color: #192436;
+      font: 14px system-ui;
+    }
+    main,
+    header > div {
+      max-width: 1160px;
+      margin: auto;
+      padding: 0 26px;
+    }
+    header {
+      background: white;
+      border-bottom: 1px solid #dde2e8;
+    }
+    header > div,
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    header > div {
+      min-height: 74px;
+    }
+    strong {
+      font-size: 21px;
+      letter-spacing: -1px;
+    }
+    small,
+    label {
+      font-size: 13px;
+      color: #606d80;
+    }
+    .space {
+      flex: 1;
+    }
+    button,
+    input,
+    select,
+    textarea {
+      font: inherit;
+      border: 1px solid #d9dee6;
+      border-radius: 8px;
+      background: white;
+      color: inherit;
+      padding: 10px 14px;
+      max-width: 100%;
+    }
+    button {
+      cursor: pointer;
+      font-weight: 550;
+    }
+    button:hover {
+      border-color: #fa5445;
+    }
+    .primary {
+      background: #e63d30;
+      color: white;
+      border-color: transparent;
+    }
+    nav {
+      display: flex;
+      gap: 24px;
+      overflow: auto;
+      border-bottom: 1px solid #dce1e7;
+      margin: 18px 0 26px;
+    }
+    nav button {
+      white-space: nowrap;
+      padding: 14px 0;
+      border: 0;
+      background: none;
+      color: #697689;
+      border-radius: 0;
+    }
+    nav .active {
+      color: #c93427;
+      border-bottom: 2px solid;
+    }
+    h1 {
+      font-size: 30px;
+      letter-spacing: -1px;
+      margin: 30px 0 6px;
+    }
+    h2 {
+      font-size: 17px;
+      margin: 0 0 18px;
+    }
+    p {
+      line-height: 1.6;
+      color: #647087;
+      margin: 5px 0 18px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+      gap: 14px;
+    }
+    article {
+      background: white;
+      padding: 22px;
+      border: 1px solid #e0e4eb;
+      border-radius: 14px;
+      margin-bottom: 16px;
+      overflow: auto;
+    }
+    b {
+      display: block;
+      font-size: 26px;
+      letter-spacing: -1px;
+      margin-top: 10px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      white-space: nowrap;
+      text-align: left;
+      font-size: 13px;
+    }
+    td,
+    th {
+      padding: 13px 9px;
+      border-top: 1px solid #edf0f4;
+    }
+    th {
+      color: #66748a;
+      font-weight: 500;
+    }
+    mark {
+      border-radius: 20px;
+      background: #dcf7eb;
+      color: #116f54;
+      font-size: 12px;
+      padding: 5px 10px;
+    }
+    .warn {
+      background: #fff0d8;
+      color: #97530a;
+    }
+    textarea {
+      display: block;
+      width: 100%;
+      min-height: 88px;
+      margin: 10px 0;
+    }
+    label {
+      display: grid;
+      gap: 6px;
+      margin-bottom: 14px;
+    }
+    pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      line-height: 1.6;
+    }
+    #msg {
+      color: #b82624;
+      overflow-wrap: anywhere;
+    }
+    #chart {
+      display: flex;
+      height: 96px;
+      gap: 5px;
+      align-items: end;
+    }
+    #chart i {
+      background: #3a9986;
+      flex: 1;
+      border-radius: 3px 3px 0 0;
+    }
+    #chart i.bad {
+      background: #ee6051;
+    }
+    #chart i:hover {
+      opacity: 0.6;
+    }
+    code {
+      color: #a23526;
+    }
+    section {
+      padding-bottom: 40px;
+    }
+    [hidden] {
+      display: none !important;
+    }
+  </style>
+  <header>
+    <div>
+      <svg width="36" height="38" viewBox="0 0 40 40">
+        <rect x="2" y="9" width="36" height="29" rx="14" fill="#ef4435" />
+        <path
+          d="M20 10L10 5l5 7-6 4 10-2 6 5-1-6 8-3-10-1 2-7-4 1z"
+          fill="#14725b"
+        /></svg
+      ><strong>Tomato</strong><small>AI Gateway</small
+      ><span class="space"></span><mark id="mode">Connecting</mark
+      ><button onclick="show(3)">Team access</button>
+    </div>
+  </header>
+  <main>
+    <nav id="nav"></nav>
+    <p id="msg" role="alert"></p>
+    <section>
+      <div class="row">
+        <div>
+          <h1 id="title">Gateway overview</h1>
+          <p id="subtitle">Connect a team to view gateway activity.</p>
+        </div>
+        <div class="space"></div>
+        <button onclick="refresh()">Refresh</button
+        ><button class="primary" onclick="show(1)">Run agent ↗</button>
+      </div>
+      <div class="grid" id="metrics"></div>
+      <article>
+        <h2>Request latency <small> · Last 50 requests in ms</small></h2>
+        <div id="chart"></div>
+      </article>
+      <article>
+        <h2>Recent traces</h2>
+        <div id="traces"></div>
+      </article>
+    </section>
+    <section hidden>
+      <h1>Refund resolution</h1>
+      <p>
+        The agent looks up a mock order, applies the refund policy and reports
+        its decision.
+      </p>
+      <article>
+        <div class="row">
+          <select id="order">
+            <option value="T101">T101 · Missing · ₹449</option>
+            <option value="T102">T102 · Delivered · ₹260</option>
+            <option value="T103">T103 · Refunded · ₹320</option></select
+          ><button class="primary" onclick="resolveOrder()">
+            Resolve order
+          </button>
+        </div>
+        <pre id="decision"></pre>
+      </article>
+      <article>
+        <h2>Chat playground</h2>
+        <textarea id="query">What is the capital of France?</textarea
+        ><button onclick="send()">Send through gateway</button>
+        <pre id="reply"></pre>
+      </article>
+    </section>
+    <section hidden>
+      <h1>Refund classifier</h1>
+      <p>
+        Use {{brand}} to insert a brand name. Promote a version to change the
+        live prompt.
+      </p>
+      <article>
+        <div id="versions"></div>
+        <textarea id="draft" placeholder="Write a new prompt"></textarea
+        ><button onclick="change({ version: draft.value })">
+          Save version
+        </button>
+      </article>
+      <article>
+        <h2>Evaluation dataset</h2>
+        <textarea id="dataset"></textarea
+        ><button onclick="change({ dataset: JSON.parse(dataset.value) })">
+          Save dataset
+        </button>
+        <button class="primary" onclick="runEval()">Compare models</button>
+        <pre id="state"></pre>
+        <div id="results"></div>
+      </article>
+    </section>
+    <section hidden>
+      <h1>Team access</h1>
+      <p>
+        Keys stay in this browser tab for the session. Save a copy before
+        closing it.
+      </p>
+      <article>
+        <div class="row">
+          <input id="key" placeholder="Team API key" type="password" /><button
+            onclick="connect()"
+          >
+            Connect</button
+          ><button onclick="navigator.clipboard.writeText(key.value)">
+            Copy key</button
+          ><input id="admin" type="password" placeholder="Admin key" /><button
+            onclick="createTeam()"
+          >
+            New team</button
+          ><button onclick="inspect()">All teams</button>
+        </div>
+        <div id="teams"></div>
+      </article>
+      <article>
+        <h2>Team settings</h2>
+        <form id="settings">
+          <div class="grid" id="inputs"></div>
+          <label
+            >Blocked topics, comma separated<input
+              name="blocked_topics" /></label
+          ><label>Route policies as JSON<input name="routes" /></label
+          ><button class="primary">Save settings</button>
+        </form>
+      </article>
+    </section>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id),
+      esc = (s) =>
+        String(s)
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;");
+    const table = (heads, rows) =>
+      "<table><tr>" +
+      heads.map((x) => "<th>" + x + "</th>").join("") +
+      "</tr>" +
+      rows
+        .map(
+          (r) =>
+            "<tr>" + r.map((x) => "<td>" + esc(x) + "</td>").join("") + "</tr>",
+        )
+        .join("") +
+      "</table>";
+    const money = (n) => "₹" + (n / 1e6).toFixed(4);
+    let config;
+    window.onunhandledrejection = (e) => {
+      $("msg").textContent = e.reason.message;
+    };
+    async function api(path, data, k = key.value) {
+      const r = await fetch(path, {
+        method: data ? "POST" : "GET",
+        headers: {
+          Authorization: "Bearer " + k,
+          "Content-Type": "application/json",
+          "X-Admin-Key": admin.value,
+        },
+        body: JSON.stringify(data),
+      });
+      const j = await r.json();
+      if (!r.ok) throw Error(j.error.message);
+      $("msg").textContent = "";
+      return j;
+    }
+    nav.innerHTML = [
+      "Overview",
+      "Refund agent",
+      "Prompts & evals",
+      "Teams & keys",
+    ]
+      .map((x, i) => '<button onclick="show(' + i + ')">' + x + "</button>")
+      .join("");
+    function show(i) {
+      document
+        .querySelectorAll("section")
+        .forEach((s, n) => (s.hidden = n !== i));
+      [...nav.children].forEach(
+        (s, n) => (s.className = n === i ? "active" : ""),
+      );
+      if (i === 0 && key.value) refresh();
+    }
+    const fields = {
+      name: "Team name",
+      rpm: "Requests / minute",
+      token_budget: "Token budget",
+      budget_inr: "Budget (₹)",
+      threshold: "Cache similarity",
+      ttl: "Cache TTL (s)",
+    };
+    inputs.innerHTML =
+      Object.entries(fields)
+        .map(
+          ([k, v]) =>
+            "<label>" + v + '<input name="' + k + '" required></label>',
+        )
+        .join("") +
+      '<label>Policy<select name="policy"><option>cheapest</option><option>fastest</option><option>quality</option></select></label>';
+    async function refresh() {
+      const {
+        team: t,
+        prompt: p,
+        run: r,
+        traces: a,
+      } = await api("/api/dashboard");
+      $("title").textContent = t.name + " overview";
+      subtitle.textContent =
+        t.policy + " policy · " + t.rpm + " RPM · ₹" + t.budget_inr + " budget";
+      const n = a.length,
+        ms = a.map((x) => x.ms).sort((a, b) => a - b),
+        pct = (f) => (n ? ms[Math.ceil(n * f) - 1] + " ms" : "—"),
+        rate = (f) =>
+          n ? Math.round((a.filter(f).length * 100) / n) + "%" : "—";
+      metrics.innerHTML = Object.entries({
+        Requests: n,
+        "P50 latency": pct(0.5),
+        "P95 latency": pct(0.95),
+        "Error rate": rate((x) => x.status >= 400),
+        "Cache hits": rate((x) => x.cache),
+        Spend: money(a.reduce((s, x) => s + x.micro, 0)),
+      })
+        .map(
+          ([k, v]) =>
+            "<article><small>" + k + "</small><b>" + v + "</b></article>",
+        )
+        .join("");
+      chart.innerHTML = n
+        ? a
+            .slice(0, 50)
+            .reverse()
+            .map(
+              (x) =>
+                '<i class="' +
+                (x.status >= 400 ? "bad" : "") +
+                '" title="' +
+                x.ms +
+                ' ms" style="height:' +
+                Math.max(4, (100 * x.ms) / Math.max(1, ...ms)) +
+                '%"></i>',
+            )
+            .join("")
+        : "<p>Run the refund agent to record your first two requests.</p>";
+      traces.innerHTML = table(
+        [
+          "Time",
+          "Route",
+          "Provider",
+          "Status",
+          "Tokens",
+          "Cost",
+          "Latency",
+          "Path",
+        ],
+        a
+          .slice(0, 50)
+          .map((x) => [
+            new Date(x.at).toLocaleTimeString(),
+            x.route,
+            x.provider || "—",
+            x.status,
+            x.tokens,
+            money(x.micro),
+            x.ms + " ms",
+            x.cache ? "Cache" : x.fallback ? "Fallback" : "Direct",
+          ]),
+      );
+      versions.innerHTML = p.versions
+        .map(
+          (v, i) =>
+            '<p><button onclick="change({live:' +
+            (i + 1) +
+            '})">v' +
+            (i + 1) +
+            (p.live === i + 1 ? " · Live" : " · Promote") +
+            "</button> " +
+            esc(v) +
+            "</p>",
+        )
+        .join("");
+      dataset.value = JSON.stringify(p.dataset);
+      state.textContent = r?.state || "";
+      results.innerHTML = r
+        ? table(
+            ["Version", "Model", "Accuracy", "Mean latency", "Cost"],
+            r.results.map((x) => [
+              x.version,
+              x.model,
+              x.accuracy + "%",
+              x.ms + " ms",
+              money(x.micro),
+            ]),
+          )
+        : "";
+      for (const k of [
+        ...Object.keys(fields),
+        "policy",
+        "blocked_topics",
+        "routes",
+      ])
+        settings.elements[k].value =
+          k === "routes" ? JSON.stringify(t[k]) : t[k];
+    }
+    async function connect() {
+      await refresh();
+      sessionStorage.key = key.value;
+      show(0);
+    }
+    async function createTeam() {
+      key.value = (
+        await api(
+          admin.value ? "/api/teams" : "/api/eval/team",
+          {},
+          admin.value,
+        )
+      ).api_key;
+      await connect();
+    }
+    async function inspect() {
+      const a = await api("/api/teams", null, admin.value),
+        r = await api("/api/traces", null, admin.value);
+      teams.innerHTML =
+        table(
+          ["Team", "ID", "Spend", "Budget"],
+          a.map((t) => [
+            t.name,
+            t.id,
+            money(
+              r.filter((x) => x.team === t.id).reduce((s, x) => s + x.micro, 0),
+            ),
+            t.budget_inr,
+          ]),
+        ) +
+        a
+          .map(
+            (t) =>
+              "<button onclick=\"issueKey('" +
+              t.id +
+              "')\">Issue key · " +
+              esc(t.name) +
+              "</button>",
+          )
+          .join("");
+    }
+    async function issueKey(id) {
+      key.value = (await api("/api/keys", { id }, admin.value)).api_key;
+      await connect();
+    }
+    settings.onsubmit = async (e) => {
+      e.preventDefault();
+      const b = Object.fromEntries(new FormData(settings));
+      for (const k in fields) if (k !== "name") b[k] = Number(b[k]);
+      b.routes = JSON.parse(b.routes);
+      b.blocked_topics = b.blocked_topics
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      await api("/api/settings", b);
+      show(0);
+    };
+    async function resolveOrder() {
+      decision.textContent = "Checking order…";
+      const j = await api("/api/agent", { order: order.value });
+      decision.textContent = j.order + " · " + j.result + "\n\n" + j.reply;
+    }
+    async function send() {
+      reply.textContent = (
+        await api("/v1/chat/completions", {
+          model: "auto",
+          messages: [{ role: "user", content: query.value }],
+        })
+      ).choices[0].message.content;
+    }
+    async function change(b) {
+      await api("/api/prompt", b);
+      await refresh();
+    }
+    async function runEval() {
+      await api("/api/run", {});
+      do {
+        await new Promise((r) => setTimeout(r, 800));
+        await refresh();
+      } while (state.textContent === "running");
+    }
+    async function init() {
+      config = await api("/api/status");
+      mode.textContent =
+        (config.demo ? "Simulated providers" : config.providers.join(" + ")) +
+        (config.persistent ? " · Redis" : " · In memory");
+      if (config.demo) mode.className = "warn";
+      key.value = sessionStorage.key || "";
+      if (key.value) {
+        try {
+          await connect();
+          return;
+        } catch (e) {
+          if (!config.demo || !config.hooks) {
+            show(3);
+            throw e;
+          }
+        }
+      }
+      if (config.hooks && config.demo) await createTeam();
+      else show(3);
+    }
+    init();
+  </script>
+</html>

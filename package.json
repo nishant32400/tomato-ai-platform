@@ -2,10 +2,12 @@
   "name": "tomato-ai",
   "version": "1.0.0",
   "description": "",
-  "main": "index.js",
+  "main": "server.js",
   "scripts": {
     "test": "node --test",
-    "start": "node server.js"
+    "start": "node server.js",
+    "load": "node load.js",
+    "smoke": "node smoke.js"
   },
   "keywords": [],
   "author": "",
@@ -15,5 +17,8 @@
     "@upstash/redis": "^1.41.1",
     "@vercel/functions": "^4.0.8",
     "ajv": "^8.21.0"
+  },
+  "devDependencies": {
+    "prettier": "^3.10.3"
   }
 }
