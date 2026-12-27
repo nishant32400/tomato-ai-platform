@@ -1,6 +1,6 @@
 # Tomato AI Gateway
 
-[Hosted demo](https://tomato-ai-platform-sooty.vercel.app) · Node.js 22+ · Vanilla HTML · optional Upstash Redis
+[Architecture](ARCHITECTURE.md) · [Hosted demo](https://tomato-ai-platform-sooty.vercel.app) · Node.js 22+ · Vanilla HTML · optional Upstash Redis
 
 One OpenAI-compatible endpoint for product teams. The hosted gateway uses **Groq GPT-OSS 20B** and **Gemini 3.5 Flash-Lite** with Upstash Redis. Check [production status](https://tomato-ai-platform-sooty.vercel.app/api/status) for enabled providers and persistence. Local runs without Redis use process memory and lose state on restart. Use synthetic data only. Public test hooks consume free quotas. Dashboard spend is an estimate based on configured rates, not an invoice.
 
