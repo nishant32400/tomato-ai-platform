@@ -24,9 +24,16 @@ const body = {
   messages: [{ role: "user", content: "What is the capital of France?" }],
 };
 for (const name of providers) {
-  const r = await request("/v1/chat/completions", body, {
-    "X-Tomato-Chaos": "fail-provider=" + name,
-  });
+  // Request the actual primary model when failing the second provider.
+  const model = name === "gemini" ? "gemini-3.5-flash-lite" : "auto";
+  const r = await request(
+    "/v1/chat/completions",
+    { ...body, model },
+    {
+      "X-Tomato-Chaos": "fail-provider=" + name,
+    },
+  );
+  if (name === "gemini") assert.notEqual(r.model, model);
   console.log("failed", name, "served", r.model, r.choices[0].message.content);
 }
 assert.match(
@@ -35,12 +42,22 @@ assert.match(
 );
 console.log(await request("/api/agent", { order: "T101" }));
 await request("/api/run", {});
-for (let i = 0; i < 25; i++) {
+for (let i = 0; i < 60; i++) {
   await new Promise((r) => setTimeout(r, 1000));
   const d = await request("/api/dashboard");
   if (d.run?.state === "running") continue;
   console.log(d.run, d.traces.length, "traces");
   assert.equal(d.run?.state, "complete");
+  assert.equal(d.run.results.length, 2 * providers.length);
+  if (providers.includes("gemini") && providers.includes("groq")) {
+    for (const name of ["gemini", "groq"])
+      assert.ok(
+        d.traces.some(
+          (t) => t.fallback && t.provider === name && t.status === 200,
+        ),
+        "Missing fallback trace for " + name,
+      );
+  }
   process.exit(0);
 }
 throw Error("Eval timed out");

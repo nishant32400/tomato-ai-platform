@@ -2,7 +2,18 @@
 
 [Hosted demo](https://tomato-ai-platform-sooty.vercel.app) · Node.js 22+ · Vanilla HTML · optional Upstash Redis
 
-One OpenAI-compatible endpoint for product teams. The local server supports **Groq GPT-OSS 20B**. Check /api/status for enabled providers. Fallback needs a second provider. It uses process memory. A cold start or a different function instance can lose your key, counters, traces and prompts. Use synthetic data only.
+One OpenAI-compatible endpoint for product teams. The hosted gateway uses **Groq GPT-OSS 20B** and **Gemini 3.5 Flash-Lite** with Upstash Redis. Check [production status](https://tomato-ai-platform-sooty.vercel.app/api/status) for enabled providers and persistence. Local runs without Redis use process memory and lose state on restart. Use synthetic data only. Public test hooks consume free quotas. Dashboard spend is an estimate based on configured rates, not an invoice.
+
+## Live verification
+
+The production smoke test forced failure of each provider in turn and checked the fallback traces. It completed a stream, resolved mock order T101 for ₹449 and recorded 17 traces including 12 model evaluations. A separate two-request-per-minute team returned a cache miss, a cache hit, then HTTP 429. Prompt v2 remained live on the next dashboard request for that team.
+
+| Model | v1 correct | v2 correct | v1 mean latency | v2 mean latency |
+| --- | ---: | ---: | ---: | ---: |
+| Groq GPT-OSS 20B | 1/3 | 2/3 | 500 ms | 380 ms |
+| Gemini 3.5 Flash-Lite | 2/3 | 3/3 | 434 ms | 435 ms |
+
+These are results from one run of the three synthetic examples. Use a larger held-out dataset before choosing a model for production.
 
 ## Try it in two minutes
 
