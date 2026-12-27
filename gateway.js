@@ -1,5 +1,6 @@
+import { rankProviders } from "./routing.js";
 import Ajv from "ajv";
-import { get, inc, charge, trace, background } from "./store.js";
+import { get, admission, charge, trace, background } from "./store.js";
 import { providers, upstream, clean, fault, demo } from "./providers.js";
 import { cache, hash } from "./cache.js";
 export async function teamFor(key) {
@@ -75,7 +76,7 @@ async function stream(res, data, account, include) {
   }
   res.end("data: [DONE]\n\n");
 }
-export async function chat(key, body, chaos, res) {
+export async function chat(key, body, chaos, res, shadow, pinned = false) {
   const start = performance.now(),
     row = {
       at: Date.now(),
@@ -93,16 +94,17 @@ export async function chat(key, body, chaos, res) {
     reserved = 0,
     hold = 0;
   try {
-    t = await teamFor(key);
+    const entry = await admission(hash(key));
+    t = entry.team;
     if (!t) throw fault(401, "Invalid API key");
     row.team = t.id;
-    if (
-      (await inc(
-        "rpm:" + hash(key) + ":" + Math.floor(Date.now() / 60000),
-        65,
-      )) > t.rpm
-    )
-      throw fault(429, "Requests per minute exceeded");
+    if (shadow) {
+      row.shadowOf = shadow.id;
+      row.assigned = shadow.provider;
+      row.primaryMs = shadow.ms;
+      row.primaryMicro = shadow.micro;
+    }
+    if (entry.count > t.rpm) throw fault(429, "Requests per minute exceeded");
     const {
       route = "default",
       prompt_id,
@@ -141,28 +143,26 @@ export async function chat(key, body, chaos, res) {
       throw fault(403, "Blocked topic");
     const b = clean(raw),
       policy = t.routes[row.route] || t.policy;
-    const order = [...providers];
-    const stats = await Promise.all(order.map((p) => get("breaker:" + p.name)));
-    const latency = Object.fromEntries(
-      order.map((p, i) => [p.name, stats[i]?.ms || 500]),
-    );
-    const rank = (p) =>
-      p.model === b.model
-        ? -Infinity
-        : policy === "fastest"
-          ? latency[p.name]
-          : policy === "quality"
-            ? -0.1 * p.output
-            : p.output;
-    order.sort((a, b) => rank(a) - rank(b));
+    const order = await rankProviders(t, policy, b, row, !chaos && !shadow);
+    if (shadow || pinned) order.splice(1);
+    if (row.arm) res?.setHeader("X-Tomato-Variant", row.arm);
     if (!order.length) throw fault(503, "No provider configured");
     row.policy = policy;
     const c =
       !chaos &&
+      !shadow &&
+      !row.arm &&
       JSON.stringify(raw) === JSON.stringify(b) &&
-      (await cache(t, b, [policy, row.route]));
+      (await cache(t, b, [policy, row.route, order[0].model]));
     if (c?.hit) {
+      res?.setHeader(
+        "Server-Timing",
+        "gateway;dur=" + (performance.now() - start).toFixed(2),
+      );
       row.cache = true;
+      row.cacheKind = c.kind;
+      res?.setHeader("X-Tomato-Cache-Type", c.kind);
+      if (c.score != null) row.similarity = c.score;
       row.provider = c.hit.provider;
       res?.setHeader("X-Tomato-Provider", row.provider);
       res?.setHeader("X-Tomato-Cache", "HIT");
@@ -249,7 +249,43 @@ export async function chat(key, body, chaos, res) {
           continue;
         }
       }
-      if (c && answer.choices[0].finish_reason === "stop")
+      const text = answer.choices[0].message.content;
+      if (shadow && typeof text === "string")
+        row.match = shadow.text === text.trim().toLowerCase();
+      const other = providers.find((p) => p.name !== current.name);
+      if (
+        !shadow &&
+        !chaos &&
+        !wantStream &&
+        !row.arm &&
+        !prompt_id &&
+        t.shadow_percent &&
+        Math.random() * 100 < t.shadow_percent &&
+        other &&
+        typeof text === "string" &&
+        b.messages.length === 1 &&
+        b.messages[0].role === "user" &&
+        typeof b.messages[0].content === "string" &&
+        !b.tools &&
+        !b.functions &&
+        !b.response_format &&
+        !b.stream
+      ) {
+        background(
+          chat(key, { ...b, model: other.model }, null, null, {
+            id: row.id,
+            provider: other.name,
+            text: text.trim().toLowerCase(),
+            ms: Math.round(performance.now() - start),
+            micro: row.micro,
+          }),
+        );
+      }
+      if (
+        c &&
+        current === order[0] &&
+        answer.choices[0].finish_reason === "stop"
+      )
         background(c.save(answer, current.name));
       if (wantStream)
         return await stream(res, answer, null, stream_options?.include_usage);

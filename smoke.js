@@ -17,7 +17,8 @@ async function request(path, body, extra = {}) {
   return s.startsWith("data:") ? s : JSON.parse(s);
 }
 console.log(await request("/api/status"));
-key = (await request("/api/eval/team", {})).api_key;
+key = (await request("/api/eval/team", { routes: { classifier: "quality" } }))
+  .api_key;
 const { providers } = await request("/api/eval/providers");
 const body = {
   model: "auto",
@@ -58,6 +59,18 @@ for (let i = 0; i < 60; i++) {
         "Missing fallback trace for " + name,
       );
   }
+  const top = d.run.results
+    .filter((r) => r.version === 1)
+    .sort((a, b) => b.accuracy - a.accuracy || a.ms - b.ms)[0];
+  const answer = await request("/v1/chat/completions", {
+    model: "auto",
+    route: "classifier",
+    prompt_id: "refund",
+    variables: { brand: "Tomato" },
+    messages: [{ role: "user", content: "Cold pizza" }],
+  });
+  console.log("quality policy", top.model, "served", answer.model);
+  assert.equal(answer.model, top.model);
   process.exit(0);
 }
 throw Error("Eval timed out");

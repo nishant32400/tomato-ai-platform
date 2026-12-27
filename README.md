@@ -10,8 +10,8 @@ The production smoke test forced failure of each provider in turn and checked th
 
 | Model | v1 correct | v2 correct | v1 mean latency | v2 mean latency |
 | --- | ---: | ---: | ---: | ---: |
-| Groq GPT-OSS 20B | 1/3 | 2/3 | 500 ms | 380 ms |
-| Gemini 3.5 Flash-Lite | 2/3 | 3/3 | 434 ms | 435 ms |
+| Groq GPT-OSS 20B | 2/3 | 3/3 | 344 ms | 390 ms |
+| Gemini 3.5 Flash-Lite | 3/3 | 3/3 | 4,606 ms | 4,824 ms |
 
 These are results from one run of the three synthetic examples. Use a larger held-out dataset before choosing a model for production.
 
@@ -51,18 +51,57 @@ Set environment variables in Vercel or a local ignored .env. Deploy with the Ver
 - Set ADMIN_KEY to a long random secret. Use EVAL_ENABLED=1 only for judging. It enables unauthenticated team creation and the chaos header. Disable it for paid traffic to avoid unbounded key creation. Local server defaults to hooks enabled.
 - Before using paid models update the example micro-INR/token rates in providers.js to match contracts and exchange rates. Costs are estimates. Never commit credentials.
 
-## Walkthrough
+## Quality routing
 
-The control plane, gateway, agent and jobs are separate modules in one serverless function for this demo. Redis is the optional external service. Jobs share the function lifetime and are not independently deployed workers.
+Create a team with `{"policy":"quality"}` or configure a named route such as `{"classifier":"quality"}`. Run **Compare models**. The next automatic request on that policy prefers the model with the highest accuracy for the active version. Lower mean latency breaks ties. Before a complete comparison the gateway uses a configured preference, Gemini by default. The hosted check selected Gemini for v1 in the run above.
 
-- **Hot path.** Verify a hashed key, check fixed-minute RPM per key, expand templates, block case-insensitive substrings and mask email, phone, Aadhaar and PAN patterns including Devanagari digits. Look up cache, reserve team budget atomically, call upstream, reconcile using provider usage. A conservative byte-based input estimate plus maximum output (default 512) can reject small budgets early. Budgets are cumulative. Schema requests buffer before streaming, validate with Ajv and retry once. No bodies or credentials go into traces.
-- **Routing.** Known model IDs take priority. Unknown names follow the route or team policy. Cheapest ranks by output rate, fastest by latest successful response time, quality uses a fixed model preference. On transient failures retry once with 60–120 ms jitter then fall back. Timeout is 15 seconds per attempt. Three failed calls open the provider breaker for 30 seconds. One subsequent probe can close it on success. No transparent replay after streaming starts. Interrupted streams may lack final usage.
-- **Cache safety.** Per-team keys include routing and generation settings. A local 256-dimensional feature-hashing embedding uses a small refund synonym dictionary, surface words and cosine similarity. Require identical normalized term order as a second check. This intentionally misses many paraphrases. Skip multi-turn, numeric, redacted, tool, structured, positive-temperature and chaos requests. Check TTL at read time and inspect up to 40 candidates. Cached responses preserve original usage metadata but incur zero new spend.
-- **Async work.** After accounting, waitUntil schedules metadata delivery to a Redis list and a bounded Lua drain to the latest 5,000 traces. Local mode defers an in-memory append. Dashboard statistics cover retained traces. Evals run in the background through the same gateway and count against limits. A function timeout can interrupt a run. There is no durable job retry or exactly-once guarantee.
-- **At 10× traffic.** In-memory state fragments first. With Redis, sequential REST calls, candidate reads and global trace scans dominate. Co-locate Redis, pipeline reads, partition traces by team, roll up percentiles, and move evals and trace consumers into dedicated queue workers. Restrict schema complexity and protect public hooks before exposing paid providers.
+The evaluation function pins each sample to its target model, retries temporary outages and saves progress in Redis after each sample. Repeating `POST /api/run` after failure or a stale checkpoint resumes unchanged inputs. Changing the dataset invalidates previous routing scores.
+
+## Cache and privacy
+
+A request for “What is the capital of France?” followed by “Please tell me the capital of France.” produced a live semantic hit. Switching the country to Germany missed. Inspect `X-Tomato-Cache-Type` for `semantic` or `exact`. Eligible new messages are sent to Gemini Embedding 2 even if the completion goes to Groq. Exact hits avoid embedding calls. Embedding quota is separate from the completion ledger. Set team TTL to zero to opt out.
+
+Phone, email, Aadhaar and PAN patterns are masked before upstream calls. Hindi phone and Aadhaar labels and Devanagari digits are covered by tests. Use synthetic data. Pattern-based redaction can miss personal information.
+
+## A/B routing and shadow comparisons
+
+Open **Overview → Traffic experiments**. Both modes start off. Apply one mode, send prompts in the chat playground and refresh Overview. Turn the mode off after testing. You can also call `POST /api/experiments` with a team bearer token.
+
+| Body | Effect |
+| --- | --- |
+| `{"ab_percent":50}` | Assign automatic requests to Groq (A) or Gemini (B). Use a stable opaque `user` value for a sticky assignment. Inspect `X-Tomato-Variant`. |
+| `{"shadow_percent":10}` | Sample eligible completions for a second background call. Both calls count toward limits. The client receives only the primary response. |
+| `{}` | Disable both modes. |
+
+`GET /api/dashboard` returns `experiments.arms` with request counts, p95, errors, fallbacks and estimated cost. The shadow report includes paired latency and spend totals and normalized text matches. Exact agreement is not an accuracy score. See [architecture and limitations](ARCHITECTURE.md).
+
+## Read-only MCP
+
+Connect a stateless Streamable HTTP client to `https://tomato-ai-platform-sooty.vercel.app/api/mcp` with a bearer token. The endpoint supports JSON responses to POST. Team credentials can query their own spend and experiment results. An admin token can rank the top ten teams by estimated spend across retained traces. Use only trusted clients with admin credentials.
+
+```sh
+curl -s "$BASE/api/mcp" -H "Authorization: Bearer $KEY" \
+  -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"team_spend","arguments":{"period":"yesterday"}}}'
+```
+
+Periods are `today`, `yesterday` (UTC) or `retained`. The dashboard and MCP use the latest 5,000 platform traces. Historical rankings can be incomplete. Team tokens also support `experiment_report` with empty arguments.
 
 ## Verification
 
 - `npm test` runs offline contract tests.
+- `node experiments-smoke.js` checks the hosted semantic hit, entity guard, A/B assignment, shadow metrics and team-scoped MCP tools. It uses a new team and live provider quotas.
+- `node load-live.js` seeds a new team's cache and runs two consecutive bursts of 50 SSE requests against production. It verifies cache hits, stream termination and trace delivery. Only the seed call needs a completion.
 - `npm run smoke -- https://tomato-ai-platform-sooty.vercel.app` checks both chaos targets, streaming, the refund tool, traces and the comparison job. Uses model credits if run against live providers.
 - `npm run load` against a local demo server warms 50 streams then times 50 concurrent SSE completions with cache disabled. On the development Mac with Node 25.2.1, p50 was **6.81 ms** and p95 **7.40 ms**. This includes loopback HTTP and the deterministic simulator with no network provider time. It does not establish deployed p95 or Redis performance.
+
+### Hosted load test
+
+The following Vercel run used the production Redis database and two consecutive bursts of 50 concurrent cached SSE responses. All 100 responses completed and the dashboard retained all 102 traces including warmup.
+
+| Burst | Gateway p50 | Gateway p95 | Client p50 | Client p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Initial | 123.50 ms | 150.22 ms | 1,164.71 ms | 1,328.50 ms |
+| Warm | 8.08 ms | 138.73 ms | 285.66 ms | 424.22 ms |
+
+The hosted **p95 target of 50 ms remains unmet**. Server-Timing measures entry into the gateway through cache lookup, immediately before SSE serialization. Client timing includes network transfer through the final event. A cached burst avoids model latency and does not establish uncached provider throughput. Free-tier limits and instance warmup can affect repeat runs.

@@ -228,6 +228,35 @@
         <div id="chart"></div>
       </article>
       <article>
+        <h2>Traffic experiments</h2>
+        <p id="trafficHint"></p>
+        <div class="row">
+          <label
+            >Mode<select id="trafficMode">
+              <option value="off">Off</option>
+              <option value="ab">A/B routing</option>
+              <option value="shadow">Shadow comparison</option>
+            </select></label
+          >
+          <label
+            >Candidate traffic (%)<input
+              id="trafficPercent"
+              type="number"
+              min="1"
+              max="100"
+              value="50"
+          /></label>
+          <button onclick="saveExperiment()">Apply to team</button>
+        </div>
+        <p>
+          Shadow calls use extra quota and budget. Only single-turn text
+          requests without streaming or tools qualify. Use the chat playground
+          to send traffic.
+        </p>
+        <div id="armReport"></div>
+        <p id="pairs"></p>
+      </article>
+      <article>
         <h2>Recent traces</h2>
         <div id="traces"></div>
       </article>
@@ -393,10 +422,60 @@
         prompt: p,
         run: r,
         traces: a,
+        experiments,
       } = await api("/api/dashboard");
       $("title").textContent = t.name + " overview";
       subtitle.textContent =
         t.policy + " policy · " + t.rpm + " RPM · ₹" + t.budget_inr + " budget";
+      $("trafficHint").textContent =
+        "A is " +
+        config.providers[0] +
+        " and B is " +
+        (config.providers[1] || "unavailable") +
+        ". Results include retained traces.";
+      $("trafficMode").value = t.ab_percent
+        ? "ab"
+        : t.shadow_percent
+          ? "shadow"
+          : "off";
+      $("trafficPercent").value = t.ab_percent || t.shadow_percent || 50;
+      const { arms, shadow } = experiments;
+      $("armReport").innerHTML = arms.length
+        ? table(
+            [
+              "Group",
+              "Provider",
+              "Calls",
+              "P95",
+              "Errors",
+              "Fallbacks",
+              "Est. cost",
+            ],
+            arms.map((g) => [
+              g.label,
+              g.provider,
+              g.calls,
+              g.p95 + " ms",
+              g.errors,
+              g.fallbacks,
+              money(g.micro),
+            ]),
+          )
+        : "";
+      $("pairs").textContent = shadow.pairs
+        ? shadow.matches +
+          " of " +
+          shadow.pairs +
+          " shadow replies matched exactly after normalization. Mean latency was " +
+          Math.round(shadow.primaryMs / shadow.pairs) +
+          " ms for primary and " +
+          Math.round(shadow.candidateMs / shadow.pairs) +
+          " ms for candidate. Estimated totals were " +
+          money(shadow.primaryMicro) +
+          " and " +
+          money(shadow.candidateMicro) +
+          "."
+        : "";
       const n = a.length,
         ms = a.map((x) => x.ms).sort((a, b) => a - b),
         pct = (f) => (n ? ms[Math.ceil(n * f) - 1] + " ms" : "—"),
@@ -452,7 +531,17 @@
             x.tokens,
             money(x.micro),
             x.ms + " ms",
-            x.cache ? "Cache" : x.fallback ? "Fallback" : "Direct",
+            x.shadowOf
+              ? "Shadow"
+              : x.cache
+                ? "Cache · " + (x.cacheKind || "hit")
+                : x.fallback
+                  ? "Fallback"
+                  : x.arm
+                    ? "Variant " + x.arm
+                    : x.quality
+                      ? "Quality · " + x.quality
+                      : "Direct",
           ]),
       );
       versions.innerHTML = p.versions
@@ -469,7 +558,10 @@
         )
         .join("");
       dataset.value = JSON.stringify(p.dataset);
-      state.textContent = r?.state || "";
+      state.textContent =
+        r?.state === "failed"
+          ? r.reason + ". Click Compare models to resume."
+          : r?.state || "";
       results.innerHTML = r
         ? table(
             ["Version", "Model", "Accuracy", "Mean latency", "Cost"],
@@ -490,6 +582,20 @@
       ])
         settings.elements[k].value =
           k === "routes" ? JSON.stringify(t[k]) : t[k];
+    }
+    async function saveExperiment() {
+      const mode = $("trafficMode").value,
+        percent = Number($("trafficPercent").value);
+      if (
+        mode !== "off" &&
+        (!Number.isInteger(percent) || percent < 1 || percent > 100)
+      )
+        throw Error("Choose a percentage from 1 to 100");
+      await api("/api/experiments", {
+        ab_percent: mode === "ab" ? percent : 0,
+        shadow_percent: mode === "shadow" ? percent : 0,
+      });
+      await refresh();
     }
     async function connect() {
       await refresh();
@@ -567,10 +673,14 @@
     }
     async function runEval() {
       await api("/api/run", {});
+      const until = Date.now() + 65000;
       do {
         await new Promise((r) => setTimeout(r, 800));
         await refresh();
-      } while (state.textContent === "running");
+      } while (state.textContent === "running" && Date.now() < until);
+      if (state.textContent === "running")
+        state.textContent =
+          "Run paused. Click Compare models to resume from the last checkpoint.";
     }
     async function init() {
       config = await api("/api/status");

@@ -49,6 +49,14 @@ export const providers =
 export const redact = (s) =>
   s
     .replace(/[\u0966-\u096f]/g, (c) => String(c.charCodeAt(0) - 2406))
+    .replace(
+      /(?:मोबाइल|फ़ोन|फोन|दूरभाष|संपर्क)(?: नंबर| नम्बर)?[ :।-]*(?:\+?91[ -]?)?(?:\d[ -]?){9}\d(?!\d)/gu,
+      "[PHONE]",
+    )
+    .replace(
+      /आधार(?: कार्ड)?(?: नंबर| नम्बर)?[ :।-]*(?:\d[ -]?){11}\d(?!\d)/gu,
+      "[ID]",
+    )
     .replace(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi, "[EMAIL]")
     .replace(/\b[A-Z]{5}\d{4}[A-Z]\b/gi, "[PAN]")
     .replace(/(?<!\d)(?:\d{4}[ -]?){2}\d{4}(?!\d)/g, "[ID]")

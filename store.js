@@ -61,18 +61,46 @@ export async function charge(t, tokens, micro, enforce = true) {
 export function background(p) {
   waitUntil(p.catch(() => console.error("Background job failed")));
 }
+// Each invocation registers the same flush promise with waitUntil.
+// Pipelining keeps trace traffic off the admission path during bursts.
+let batch;
 export function trace(row) {
-  background(
-    new Promise((resolve) => setTimeout(resolve, 0)).then(async () => {
-      if (!redis) return push("traces", row, 5000);
-      await redis.lpush("traceQueue", row);
-      await redis.eval(
-        `for i=1,100 do if not redis.call('RPOPLPUSH',KEYS[1],KEYS[2]) then break end end redis.call('LTRIM',KEYS[2],0,4999) return 1`,
-        ["traceQueue", "traces"],
-        [],
-      );
-    }),
-  );
+  if (!redis) {
+    background(
+      new Promise((resolve) => setTimeout(resolve, 0)).then(() =>
+        push("traces", row, 5000),
+      ),
+    );
+    return;
+  }
+  if (!batch) {
+    const rows = [];
+    const flush = new Promise((resolve) => setTimeout(resolve, 15)).then(
+      async () => {
+        batch = null;
+        for (let offset = 0; offset < rows.length; offset += 100) {
+          const chunk = rows.slice(offset, offset + 100);
+          await redis
+            .pipeline()
+            .lpush("traceQueue", ...chunk)
+            .eval(
+              `for i=1,100 do
+      local item=redis.call("RPOPLPUSH",KEYS[1],KEYS[2])
+      if not item then break end
+    end
+    redis.call("LTRIM",KEYS[2],0,4999)
+    return 1`,
+              ["traceQueue", "traces"],
+              [],
+            )
+            .exec();
+        }
+      },
+    );
+    batch = { rows, flush };
+  }
+  batch.rows.push(row);
+  background(batch.flush);
 }
 
 export async function claim(k) {
@@ -80,4 +108,53 @@ export async function claim(k) {
   if (memory.has(k)) return false;
   memory.set(k, 1);
   return true;
+}
+
+// Group requests for the same key and fixed minute on this instance.
+// Redis assigns every caller a distinct slot, even across concurrent instances.
+const pending = new Map();
+export async function admission(digest) {
+  const key = "key:" + digest;
+  const rpm = "rpm:" + digest + ":" + Math.floor(Date.now() / 60000);
+  if (!redis) {
+    const team = await get("team:" + (await get(key)));
+    return { team, count: team ? await inc(rpm, 65) : 0 };
+  }
+  return new Promise((resolve, reject) => {
+    let group = pending.get(rpm);
+    if (!group) {
+      group = [];
+      pending.set(rpm, group);
+      setTimeout(async () => {
+        pending.delete(rpm);
+        try {
+          const result = await redis.eval(
+            `
+ local id=redis.call("GET",KEYS[1])
+ if not id then return {} end
+ local t=redis.call("GET","team:"..id)
+ if not t then return {} end
+ local n=redis.call("INCRBY",KEYS[2],ARGV[1])
+ redis.call("EXPIRE",KEYS[2],65)
+ return {t,n}`,
+            [key, rpm],
+            [group.length],
+          );
+          const team =
+            typeof result?.[0] === "string"
+              ? JSON.parse(result[0])
+              : result?.[0];
+          group.forEach((call, i) =>
+            call.resolve({
+              team,
+              count: (result?.[1] || 0) - group.length + 1 + i,
+            }),
+          );
+        } catch (error) {
+          group.forEach((call) => call.reject(error));
+        }
+      }, 2);
+    }
+    group.push({ resolve, reject });
+  });
 }

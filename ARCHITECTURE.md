@@ -1,6 +1,6 @@
 # Tomato AI Platform architecture
 
-Tomato gives teams a single OpenAI-compatible chat endpoint. The hosted deployment uses a static dashboard, one Node.js function on Vercel, Upstash Redis, and two external providers. The gateway, control plane, refund agent, and background jobs share the function's 60-second execution limit. Redis lets different function instances share state.
+Tomato gives teams a single OpenAI-compatible chat endpoint. The hosted deployment uses a static dashboard, two Node.js functions on Vercel, Upstash Redis, and two external providers. Chat, admin, MCP, and refunds share the main function. The evaluation endpoint has a separate 60-second invocation. Redis lets different function instances share state.
 
 ## System map
 
@@ -8,11 +8,13 @@ Tomato gives teams a single OpenAI-compatible chat endpoint. The hosted deployme
 flowchart LR
     Client[Product team] -->|POST /v1/chat/completions| Gateway
     UI[Dashboard] -->|/api| API
-    subgraph Vercel["Vercel function"]
+    UI -->|POST /api/run| Eval[Evaluation function]
+    subgraph Vercel["Main function"]
+        MCP[MCP client] --> API
         API[Control plane] --> Agent[Refund agent]
-        API -.-> Eval[Evaluation job]
         Agent --> Gateway
-        Eval --> Gateway
+        Eval -.->|Shared module| Gateway
+        Gateway -->|Eligible text| Embedding[Gemini Embedding 2]
         Gateway[Chat gateway] --> Router[Provider adapters]
         Gateway -.-> Writer[Trace writer]
     end
@@ -25,11 +27,11 @@ flowchart LR
     Eval -->|Results| Redis
 ```
 
-Dashed arrows indicate background work. [Vercel rewrites](vercel.json) send API traffic to [the HTTP handler](api/index.js). The [dashboard](public/index.html) calls that handler. Only [the provider adapters](providers.js) use upstream API credentials.
+Dashed arrows indicate background work. [Vercel rewrites](vercel.json) route chat and administration to [the HTTP handler](api/index.js). The [evaluation entry point](api/run.js) reuses the same handler and imports the gateway into its own process. The [dashboard](public/index.html) calls that handler. The [chat adapters](providers.js) and [embedding client](cache.js) read upstream credentials only on the server.
 
 ## Request path
 
-1. **Authenticate and rate-limit.** [The gateway](gateway.js) hashes the bearer key, resolves the team, and increments a counter for that key and calendar minute. Invalid keys return 401. Exceeding the team's RPM setting returns 429, including on cache hits.
+1. **Authenticate and rate-limit.** [The gateway](gateway.js) hashes the bearer key, resolves the team, and increments a counter for that key and calendar minute. A 2 ms batching window groups concurrent admissions for the same key and minute. A Redis script resolves the team and allocates a distinct rate-limit count to each caller with INCRBY. Invalid keys return 401. Exceeding the team's RPM setting returns 429, including on cache hits.
 2. **Apply policy.** If the caller supplies `prompt_id: "refund"`, load the team's live template and substitute variables. Reject blocked substrings case-insensitively with 403. Normalize Devanagari digits and redact matching phone numbers, email addresses, Aadhaar numbers, and PANs before calling a provider. Pattern matching can miss unusual formats.
 3. **Choose a route.** An exact model ID takes priority. Unknown models, including `auto`, use the named route's policy or the team default. The gateway checks eligible requests for a cached response before reserving funds.
 4. **Reserve budget.** A Redis Lua script checks and increments both team balances atomically. The reservation estimates input from serialized bytes and allows for the maximum output at the highest configured rates. It can reject a request that would have cost less. Insufficient budget returns 429.
@@ -42,7 +44,7 @@ Dashed arrows indicate background work. [Vercel rewrites](vercel.json) send API 
 | --- | --- | --- |
 | `cheapest` | Lowest configured output-token rate | Input length can change the cheapest total |
 | `fastest` | Latest successful provider latency | A single slow request can change the order |
-| `quality` | Highest configured output-token rate | Price is a proxy for quality. Check eval results before promoting a prompt. |
+| `quality` | Highest team eval accuracy on the live prompt, then lowest mean latency | Before a complete comparison, use QUALITY_PROVIDER or prefer Gemini. Classifier accuracy is only evidence for similar tasks. |
 
 Each provider attempt has a 15-second timeout. For 429, 5xx, or a network failure, the adapter waits 60–120 ms and retries once before moving to the next provider. Upstream 400 and 422 responses stop the request. If every route is unavailable, the gateway returns 503. Once streaming starts, replaying on another provider could duplicate output or a tool call, so an interrupted stream ends.
 
@@ -54,9 +56,17 @@ With `EVAL_ENABLED=1`, the header `X-Tomato-Chaos: fail-provider=groq` bypasses 
 
 [The cache](cache.js) partitions entries by team, policy, route, and generation options. It skips tool calls, multi-message conversations, structured output, positive temperatures, redacted inputs, and queries containing digits or selected operators.
 
-For eligible text, a local 256-dimensional feature hash combines normalized terms, a small refund synonym dictionary, and the original words. A hit requires matching normalized word order, cosine similarity at or above the team's threshold, and an unexpired entry. Defaults are 0.92 and 600 seconds. Lookup inspects at most 40 entries per partition.
+A small exact-match cache keeps up to 128 entries per instance for at most ten seconds, bounded by entry expiry. Redis holds the latest 40 candidates per partition. Exact hits skip the embedding request. Eligible new queries of up to 500 characters go to Gemini Embedding 2 for a normalized 256-dimensional vector. This takes a separate Gemini quota request, even when Groq handles the completion. Embedding requests have a two-second timeout. On failure the gateway falls back to exact matches only. Set TTL to zero to disable the cache and embedding calls.
 
-For example, “please reimburse purchase” can match “refund order”. “Do not refund order” keeps the negation and misses. This conservative approach misses many paraphrases and cannot guarantee equivalence. Set the team's TTL to zero for freshness-sensitive workloads. A hit preserves the original response usage metadata and adds zero new spend.
+A semantic hit requires a cosine score at or above the configured threshold (default 0.92), a matching normalized text signature, and an unexpired entry (default 600 seconds). The signature removes selected polite prefixes, maps a few synonyms, and preserves word order and negation. “Please tell me the capital of France” can match “What is the capital of France?” but changing France to Germany forces a miss. This sacrifices recall for safety and cannot guarantee equivalence. Offline simulation uses a stub score to test guard logic without calling Gemini.
+
+## Experiments and MCP
+
+[Routing](routing.js) assigns eligible auto requests to A or B by hashing the team and caller-provided user ID, falling back to the request UUID. An exact model or chaos test takes priority. A/B traffic skips the cache. The report attributes errors and fallbacks to the assigned provider. Rates and costs cover the latest retained traces, including previous experiments with the same split.
+
+Shadow mode samples eligible single-turn, non-streaming text completions after a primary response. A background gateway call targets the other provider with fallback disabled. Both calls use team RPM and budget. The report compares latency, estimated cost and reply agreement after trimming whitespace and ignoring case. Agreement does not measure correctness. The trace stores a match flag rather than reply text.
+
+[The MCP endpoint](mcp.js) supports stateless HTTP POST with JSON-RPC responses. Team keys can read their own spend and experiment metrics. Admin authentication permits a global spend ranking. The endpoint has no write tools.
 
 ## Control plane and background work
 
@@ -70,11 +80,11 @@ For example, “please reimburse purchase” can match “refund order”. “Do
 | Observability | `traceQueue`, `traces` | A background task pushes metadata, then drains up to 100 rows into a global history capped at 5,000. |
 | Refunds | `refund:<team>:<order>` | A conditional Redis write permits a single successful refund claim per team and order. |
 
-**Prompt promotion and evals.** Changing the live version affects the next request referencing that prompt. [The evaluation job](jobs.js) compares every stored version across configured models, using exact case-insensitive label matches, mean latency, and estimated cost. It uses the same gateway and team limits. A provider substitution fails the comparison to avoid crediting the wrong model.
+**Prompt promotion and evals.** Changing the live version affects the next request referencing that prompt. [The evaluation job](jobs.js) compares every stored version across configured models, using exact case-insensitive label matches, mean latency, and estimated cost. It uses the same gateway and team limits. Each sample pins the requested model, retries transient unavailability, and checkpoints counts and totals in Redis. The next POST resumes a failed or stale run if the dataset, templates and model list still match. Only complete comparisons update quality routing. A dataset change clears the old quality scores.
 
-**Tracing.** The gateway records route, provider attempts, status, latency, tokens, estimated cost, cache and fallback flags. Trace records omit request and response bodies. The cache separately stores eligible answers and normalized text. The dashboard filters retained traces by team and computes percentiles, error rate, cache hit rate, and spend. These figures cover a rolling history, while budget enforcement uses the cumulative ledger.
+**Tracing.** The gateway records route, provider attempts, status, latency, tokens, estimated cost, cache and fallback flags. Trace records omit request and response bodies. The cache separately stores eligible answers, vector embeddings and hashed signatures. The dashboard filters retained traces by team and computes percentiles, error rate, cache hit rate, and spend. These figures cover a rolling history, while budget enforcement uses the cumulative ledger.
 
-**Delivery limits.** Vercel's `waitUntil` lets work continue after the response within the function lifetime. A timeout can lose a trace before enqueue or leave an evaluation running. The current deployment has no independent retry worker.
+**Delivery limits.** Vercel's `waitUntil` lets work continue after the response within the function lifetime. A timeout can lose a trace before enqueue or leave an evaluation running. Retry a stale run at least 65 seconds after the last checkpoint. There is no autonomous retry worker.
 
 ## Refund walkthrough
 

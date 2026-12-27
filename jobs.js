@@ -13,17 +13,30 @@ export const initial = {
     ["Cold pizza", "refund"],
   ],
 };
-export async function evaluate(key, id, run) {
+async function evaluateSample(key, body) {
+  for (let i = 0; ; i++) {
+    try {
+      return await chat(key, body, null, null, null, true);
+    } catch (e) {
+      if (i >= 2 || e.status !== 503) throw e;
+      await new Promise((resolve) => setTimeout(resolve, 2000 * (i + 1)));
+    }
+  }
+}
+export async function evaluate(key, id, run, p) {
   try {
-    const p = await get("prompt:" + id);
     for (const [i, version] of p.versions.entries()) {
       for (const model of providers) {
-        let correct = 0,
-          ms = 0,
-          micro = 0;
-        for (const [q, a] of p.dataset) {
+        if (
+          run.results.some(
+            (r) => r.version === i + 1 && r.model === model.model,
+          )
+        )
+          continue;
+        let { correct = 0, ms = 0, micro = 0, count = 0 } = run.partial || {};
+        for (const [q, a] of p.dataset.slice(count)) {
           const start = performance.now();
-          const r = await chat(key, {
+          const r = await evaluateSample(key, {
             model: model.model,
             max_tokens: 384,
             messages: [
@@ -43,7 +56,11 @@ export async function evaluate(key, id, run) {
           micro +=
             r.usage.prompt_tokens * model.input +
             r.usage.completion_tokens * model.output;
+          run.partial = { correct, ms, micro, count: ++count };
+          run.updated = Date.now();
+          await set("run:" + id, run);
         }
+        run.partial = null;
         run.results.push({
           version: i + 1,
           model: model.model,
@@ -54,9 +71,21 @@ export async function evaluate(key, id, run) {
         await set("run:" + id, run);
       }
     }
+    const latest = await get("prompt:" + id);
+    if (
+      JSON.stringify([p.versions, p.dataset]) ===
+      JSON.stringify([latest.versions, latest.dataset])
+    )
+      await set("quality:" + id, { live: latest.live, results: run.results });
     run.state = "complete";
-  } catch {
+  } catch (error) {
     run.state = "failed";
+    run.reason =
+      error.status === 429
+        ? "Team limit reached"
+        : error.status === 503
+          ? "Provider unavailable"
+          : "Sample failed";
   }
   await set("run:" + id, run);
 }

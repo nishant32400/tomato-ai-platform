@@ -1,3 +1,5 @@
+import { mcp } from "../mcp.js";
+import { report } from "../routing.js";
 import { get, set, list, push, background, persistent } from "../store.js";
 import { providers, demo, fault, redact } from "../providers.js";
 import { hash } from "../cache.js";
@@ -8,6 +10,8 @@ const hooks = env.EVAL_ENABLED === "1";
 const policies = ["cheapest", "fastest", "quality"];
 function settings(b, t = {}) {
   const {
+    ab_percent = 0,
+    shadow_percent = 0,
     rpm = 60,
     budget_inr = 100,
     token_budget = 100000,
@@ -23,6 +27,10 @@ function settings(b, t = {}) {
     ![rpm, budget_inr, token_budget, ttl, threshold].every(
       (x) => Number.isFinite(x) && x >= 0,
     ) ||
+    ![ab_percent, shadow_percent].every(
+      (v) => Number.isInteger(v) && v >= 0 && v <= 100,
+    ) ||
+    (ab_percent && shadow_percent) ||
     threshold > 1 ||
     !Array.isArray(blocked_topics) ||
     !blocked_topics.every((x) => typeof x === "string" && x) ||
@@ -33,6 +41,8 @@ function settings(b, t = {}) {
   )
     throw fault(400, "Invalid team settings");
   return {
+    ab_percent,
+    shadow_percent,
     rpm,
     budget_inr,
     token_budget,
@@ -76,6 +86,18 @@ async function handle(req, res, path, b) {
     return { providers: providers.map((p) => p.name) };
   if (post && hooks && path === "/api/eval/team") return create(b);
   const admin = env.ADMIN_KEY && key === env.ADMIN_KEY;
+  if (path === "/api/mcp") {
+    if (!post) throw fault(405, "Use POST");
+    if (
+      req.headers.origin &&
+      req.headers.origin !== "https://" + req.headers.host
+    )
+      throw fault(403, "Invalid origin");
+    const team = admin ? null : await teamFor(key);
+    if (!req.headers.authorization?.startsWith("Bearer ") || (!team && !admin))
+      throw fault(401, "Bearer token required");
+    return mcp(b, team, admin, res);
+  }
   if (admin && path === "/api/teams") {
     if (post) return create(b);
     return Promise.all((await list("teams")).map((id) => get("team:" + id)));
@@ -87,13 +109,24 @@ async function handle(req, res, path, b) {
   const t = await teamFor(key);
   if (!t) throw fault(401, "Enter a team key");
   const id = t.id;
-  if (path === "/api/dashboard")
+  if (post && path === "/api/experiments") {
+    const next = settings(
+      { ab_percent: b.ab_percent ?? 0, shadow_percent: b.shadow_percent ?? 0 },
+      t,
+    );
+    await set("team:" + id, { ...next, id });
+    return { saved: true };
+  }
+  if (path === "/api/dashboard") {
+    const traces = (await list("traces", 5000)).filter((r) => r.team === id);
     return {
       team: t,
       prompt: await get("prompt:" + id),
       run: await get("run:" + id),
-      traces: (await list("traces", 5000)).filter((r) => r.team === id),
+      traces,
+      experiments: report(traces),
     };
+  }
   if (
     post &&
     path === "/api/settings" &&
@@ -124,12 +157,36 @@ async function handle(req, res, path, b) {
       p.dataset = b.dataset.map((pair) => pair.map(redact));
     }
     await set("prompt:" + id, p);
+    const quality = await get("quality:" + id);
+    if (quality)
+      await set("quality:" + id, {
+        live: p.live,
+        results: b.dataset ? [] : quality.results,
+      });
     return p;
   }
   if (post && path === "/api/run") {
-    const run = { state: "running", results: [] };
+    const prev = await get("run:" + id);
+    if (prev?.state === "running" && Date.now() - prev.updated < 65000)
+      return prev;
+    const prompt = await get("prompt:" + id);
+    const revision = hash(
+      JSON.stringify([
+        prompt.versions,
+        prompt.dataset,
+        providers.map((p) => p.model),
+      ]),
+    );
+    const resume = prev?.state !== "complete" && prev?.revision === revision;
+    const run = {
+      state: "running",
+      results: resume ? prev.results : [],
+      revision,
+      updated: Date.now(),
+      partial: resume ? prev.partial : null,
+    };
     await set("run:" + id, run);
-    background(evaluate(key, id, run));
+    background(evaluate(key, id, run, prompt));
     return run;
   }
   if (post && path === "/api/agent") return agent(key, id, b.order);

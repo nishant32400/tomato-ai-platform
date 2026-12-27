@@ -121,3 +121,104 @@ test("concurrent requests share the rate counter", async () => {
   const results = await Promise.all([chat(k, "A"), chat(k, "B")]);
   assert.deepEqual(results.map((r) => r.status).sort(), [200, 429]);
 });
+
+test("cache protects negation and entities and detects paraphrases", async () => {
+  const k = await team();
+  for (const [q, expected] of [
+    ["What is the capital of France?", "MISS"],
+    ["Please tell me the capital of France.", "HIT"],
+    ["What is the capital of Germany?", "MISS"],
+    ["What is not the capital of France?", "MISS"],
+  ]) {
+    assert.equal((await chat(k, q)).headers["X-Tomato-Cache"], expected);
+  }
+});
+test("quality uses accuracy, latency tie-break and explicit model overrides", async () => {
+  const { rankProviders } = await import("./routing.js");
+  const { set } = await import("./store.js");
+  const { providers } = await import("./providers.js");
+  const t = { id: "testQuality" },
+    row = {};
+  const results = providers.map((p, i) => ({
+    model: p.model,
+    version: 1,
+    accuracy: i ? 50 : 95,
+    ms: i ? 100 : 200,
+  }));
+  const choose = async (body) =>
+    (await rankProviders(t, "quality", body, row))[0].name;
+  await set("quality:" + t.id, { live: 1, results });
+  assert.equal(await choose({}), "groq");
+  assert.equal(row.quality, "eval");
+  assert.equal(await choose({ model: providers[1].model }), "openai");
+  results[1].accuracy = 95;
+  assert.equal(await choose({}), "openai");
+});
+test("A/B assignment is sticky and shadow comparisons do not recurse", async () => {
+  const k = await team({ ab_percent: 50 });
+  const first = await chat(k, "test", { user: "stable" });
+  assert.ok(["A", "B"].includes(first.headers["X-Tomato-Variant"]));
+  assert.equal(
+    (await chat(k, "second", { user: "stable" })).headers["X-Tomato-Variant"],
+    first.headers["X-Tomato-Variant"],
+  );
+  assert.equal(
+    (
+      await request(
+        "/api/experiments",
+        { ab_percent: 40, shadow_percent: 40 },
+        k,
+      )
+    ).status,
+    400,
+  );
+  await request("/api/experiments", { shadow_percent: 100 }, k);
+  await chat(k, "hello");
+  await new Promise((r) => setTimeout(r, 40));
+  const d = (await request("/api/dashboard", null, k)).data;
+  assert.equal(d.experiments.shadow.pairs, 1);
+  assert.equal(d.traces.length, 4);
+});
+test("MCP restricts team spend and rejects unauthenticated calls", async () => {
+  const key = await team(),
+    other = await team();
+  await chat(key, "hello");
+  await chat(other, "other");
+  await new Promise((r) => setTimeout(r, 30));
+  const body = {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/call",
+    params: { name: "team_spend", arguments: { period: "retained" } },
+  };
+  assert.equal((await request("/api/mcp", body)).status, 401);
+  const r = await request("/api/mcp", body, key);
+  const results = JSON.parse(r.data.result.content[0].text);
+  assert.equal(results.teams.length, 1);
+  assert.equal(
+    results.teams[0].id,
+    (await request("/api/dashboard", null, key)).data.team.id,
+  );
+});
+test("Hindi labels and grouped Devanagari digits are masked", async () => {
+  const { redact } = await import("./providers.js");
+  assert.equal(
+    redact("फोन नंबर ९८७६५ ४३२१० और आधार नंबर १२३४ ५६७८ ९१२३"),
+    "[PHONE] और [ID]",
+  );
+});
+test("failed eval resumes only the remaining samples", async () => {
+  const k = await team({ rpm: 2 });
+  await request("/api/run", {}, k);
+  await new Promise((r) => setTimeout(r, 40));
+  const before = (await request("/api/dashboard", null, k)).data;
+  assert.equal(before.run.state, "failed");
+  assert.equal(before.run.partial.count, 2);
+  await request("/api/settings", { rpm: 100 }, k);
+  await request("/api/run", {}, k);
+  await new Promise((r) => setTimeout(r, 60));
+  const after = (await request("/api/dashboard", null, k)).data;
+  assert.equal(after.run.state, "complete");
+  assert.equal(after.run.results.length, 4);
+  assert.equal(after.traces.filter((x) => x.status === 200).length, 12);
+});
