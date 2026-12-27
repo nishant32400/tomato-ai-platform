@@ -584,13 +584,14 @@
           await connect();
           return;
         } catch (e) {
-          if (!config.demo || !config.hooks) {
+          if (!config.hooks || e.message !== "Enter a team key") {
             show(3);
             throw e;
           }
         }
       }
-      if (config.hooks && config.demo) await createTeam();
+      if (config.hooks && (config.demo || config.providers.length))
+        await createTeam();
       else show(3);
     }
     init();

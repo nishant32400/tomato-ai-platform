@@ -148,7 +148,7 @@ export async function chat(key, body, chaos, res) {
     );
     const rank = (p) =>
       p.model === b.model
-        ? -1
+        ? -Infinity
         : policy === "fastest"
           ? latency[p.name]
           : policy === "quality"

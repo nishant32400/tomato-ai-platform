@@ -2,13 +2,13 @@
 
 [Hosted demo](https://tomato-ai-platform-sooty.vercel.app) · Node.js 22+ · Vanilla HTML · optional Upstash Redis
 
-One OpenAI-compatible endpoint for product teams. The public demo runs real routing, filtering, tool execution, budget checks and evaluation code with **simulated model responses**. It uses process memory. A cold start or a different function instance can lose your key, counters, traces and prompts. Use synthetic data only.
+One OpenAI-compatible endpoint for product teams. The local server supports **Groq GPT-OSS 20B**. Check /api/status for enabled providers. Fallback needs a second provider. It uses process memory. A cold start or a different function instance can lose your key, counters, traces and prompts. Use synthetic data only.
 
 ## Try it in two minutes
 
 1. Run `npm ci && npm start` and open http://127.0.0.1:3000. With no credentials, the dashboard creates a demo team.
 2. Choose **Refund agent** and resolve T101. The model requests a tool, which checks a mock order and claims the ₹449 refund once. Repeat for the already-refunded result. T102 is ineligible. The model never supplies the amount. Both model turns go through the same gateway function as HTTP traffic.
-3. Refresh **Overview** for the two traces. In **Prompts & evals**, compare the two versions on three labeled examples across two models, then promote v2. Simulation scores are fixtures and do not measure model quality.
+3. Refresh **Overview** for the two traces. In **Prompts & evals**, compare the two versions on three labeled examples across configured models, then promote v2. Simulation scores are fixtures and do not measure model quality.
 4. In **Teams & keys**, set a blocked topic, a route policy such as `{"support":"quality"}`, or a budget. A team key works only within its team. Use an admin key to list teams, see spend or issue another key.
 
 ## Contract
@@ -19,7 +19,7 @@ curl -s "$BASE/api/eval/providers"
 KEY=$(curl -s -X POST "$BASE/api/eval/team" -H 'Content-Type: application/json' \
   -d '{"rpm":60,"budget_inr":20,"blocked_topics":["casino"]}' | node -pe 'JSON.parse(require("fs").readFileSync(0)).api_key')
 curl -N "$BASE/v1/chat/completions" -H "Authorization: Bearer $KEY" \
-  -H 'Content-Type: application/json' -H 'X-Tomato-Chaos: fail-provider=groq' \
+  -H 'Content-Type: application/json' \
   -d '{"model":"auto","stream":true,"messages":[{"role":"user","content":"What is the capital of France?"}]}'
 ```
 
@@ -35,7 +35,7 @@ POST /api/prompt accepts version (template string), live (one-based version numb
 
 Set environment variables in Vercel or a local ignored .env. Deploy with the Vercel CLI from the repository root. The static site is public/index.html. Rewrites send API calls to api/index.js.
 
-- Set DEMO_MODE=0 with OPENAI_API_KEY and GROQ_API_KEY. Alternatively set USE_VERCEL_AI=1 on a Vercel project with enabled AI Gateway credits for Google and OpenAI via OIDC. The direct provider adapters are independent. The Vercel option shares an upstream dependency.
+- Set DEMO_MODE=0 with GROQ_API_KEY and GEMINI_API_KEY for direct free-tier accounts. GROQ_MODEL and GEMINI_MODEL override model IDs. OPENAI_API_KEY is optional. Alternatively set USE_VERCEL_AI=1 on a Vercel project with enabled AI Gateway credits for Google and OpenAI via OIDC. The direct provider adapters are independent. The Vercel option shares an upstream dependency.
 - Set UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN or KV_REST_API_URL and KV_REST_API_TOKEN. Confirm persistent=true at /api/status.
 - Set ADMIN_KEY to a long random secret. Use EVAL_ENABLED=1 only for judging. It enables unauthenticated team creation and the chaos header. Disable it for paid traffic to avoid unbounded key creation. Local server defaults to hooks enabled.
 - Before using paid models update the example micro-INR/token rates in providers.js to match contracts and exchange rates. Costs are estimates. Never commit credentials.

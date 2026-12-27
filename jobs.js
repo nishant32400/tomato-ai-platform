@@ -25,7 +25,7 @@ export async function evaluate(key, id, run) {
           const start = performance.now();
           const r = await chat(key, {
             model: model.model,
-            max_tokens: 16,
+            max_tokens: 384,
             messages: [
               {
                 role: "system",

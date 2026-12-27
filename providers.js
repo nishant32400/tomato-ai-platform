@@ -23,11 +23,19 @@ export const providers =
     : [
         {
           name: "groq",
-          model: "llama-3.1-8b-instant",
+          model: env.GROQ_MODEL || "openai/gpt-oss-20b",
           url: "https://api.groq.com/openai/v1",
           key: env.GROQ_API_KEY,
-          input: 4,
-          output: 7,
+          input: 7,
+          output: 26,
+        },
+        {
+          name: "gemini",
+          model: env.GEMINI_MODEL || "gemini-3.5-flash-lite",
+          url: "https://generativelanguage.googleapis.com/v1beta/openai",
+          key: env.GEMINI_API_KEY,
+          input: 20,
+          output: 100,
         },
         {
           name: "openai",
@@ -37,7 +45,7 @@ export const providers =
           input: 34,
           output: 136,
         },
-      ].filter((p) => demo || p.key);
+      ].filter((p) => (demo ? p.name !== "gemini" : p.key));
 export const redact = (s) =>
   s
     .replace(/[\u0966-\u096f]/g, (c) => String(c.charCodeAt(0) - 2406))

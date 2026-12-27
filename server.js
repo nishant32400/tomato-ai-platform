@@ -5,6 +5,7 @@ process.env.EVAL_ENABLED ??= "1";
 if (
   process.env.USE_VERCEL_AI !== "1" &&
   !process.env.OPENAI_API_KEY &&
+  !process.env.GEMINI_API_KEY &&
   !process.env.GROQ_API_KEY
 )
   process.env.DEMO_MODE ??= "1";
